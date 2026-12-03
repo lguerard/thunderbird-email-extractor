@@ -21,19 +21,19 @@ jobs:
       - name: Determine bump type
         id: version
         run: |
-          VERSION=$(node -p 'require("./manifest.json").version')
+          VERSION=$(node -p 'require("./src/manifest.json").version')
           echo "Current version: $VERSION"
 
           LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           if [ -z "$LAST_TAG" ]; then
-            COMMITS=$(git log --oneline)
+            COMMITS=$(git log --format=%B)
           else
-            COMMITS=$(git log $LAST_TAG..HEAD --oneline)
+            COMMITS=$(git log $LAST_TAG..HEAD --format=%B)
           fi
 
-          if echo "$COMMITS" | grep -qE "(BREAKING CHANGE|feat!:|fix!:|refactor!:)"; then
+          if echo "$COMMITS" | grep -qE "(^BREAKING CHANGE|^[a-z]+(\([^)]*\))?!:)"; then
             BUMP_TYPE="major"
-          elif echo "$COMMITS" | grep -qE "(feat|feat\(.*\):)"; then
+          elif echo "$COMMITS" | grep -qE "^feat(\([^)]*\))?:"; then
             BUMP_TYPE="minor"
           else
             BUMP_TYPE="patch"
@@ -52,9 +52,9 @@ jobs:
 
           node -e "
             const fs = require('fs');
-            const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+            const manifest = JSON.parse(fs.readFileSync('src/manifest.json', 'utf8'));
             manifest.version = '$NEW_VERSION';
-            fs.writeFileSync('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+            fs.writeFileSync('src/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
           "
 
           echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
@@ -63,7 +63,7 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add manifest.json
+          git add src/manifest.json
           git commit -m "chore: bump version to ${{ steps.version.outputs.new_version }}"
           git push
 
@@ -80,17 +80,22 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Run tests
+        run: npm test
+
       - name: Build XPI
         run: |
           npm install -g web-ext
-          web-ext build --overwrite-dest
-          ls -la web-ext-artifacts/
+          web-ext build --source-dir src --overwrite-dest
+          cd web-ext-artifacts
+          for f in *.zip; do mv "$f" "${f%.zip}.xpi"; done
+          ls -la
 
       - name: Upload XPI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: thunderbird-email-extractor
-          path: web-ext-artifacts/*.zip
+          name: auto-address-book
+          path: web-ext-artifacts/*.xpi
 
   release:
     needs: [bump-version, build]
@@ -105,7 +110,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: thunderbird-email-extractor
+          name: auto-address-book
 
       - name: Generate changelog
         uses: orhun/git-cliff-action@v4
@@ -119,7 +124,7 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          files: "*.zip"
+          files: "*.xpi"
           tag_name: "v${{ needs.bump-version.outputs.new_version }}"
           name: "${{ github.event.repository.name }} v${{ needs.bump-version.outputs.new_version }}"
           body: ${{ steps.cliff.outputs.content }}
