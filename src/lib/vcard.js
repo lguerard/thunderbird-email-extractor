@@ -4,6 +4,9 @@
 
 import { normalizeEmail, splitName } from "./addresses.js";
 
+/** NOTE written on every card the extension creates. */
+export const AUTO_NOTE = "Added by Auto Address Book";
+
 /**
  * Escape a vCard text value (RFC 6350, section 3.4).
  *
@@ -56,7 +59,57 @@ export function buildVCard(name, email) {
     lines.push(`FN:${escapeText(email)}`);
   }
   lines.push(`EMAIL;PREF=1:${email}`);
-  lines.push("NOTE:Added by Auto Address Book");
+  lines.push(`NOTE:${AUTO_NOTE}`);
   lines.push("END:VCARD");
   return lines.join("\r\n") + "\r\n";
+}
+
+/**
+ * Unfold a vCard and split it into lines.
+ *
+ * @param {string} vCard vCard text.
+ * @returns {string[]} Non-empty logical lines.
+ */
+function vCardLines(vCard) {
+  return vCard.replace(/\r?\n[ \t]/g, "").split(/\r?\n/).filter(Boolean);
+}
+
+/**
+ * Tell whether a card was created by this extension without a real name
+ * (its FN is just the address), so it may be renamed later.
+ *
+ * @param {string} vCard vCard text.
+ * @param {string} email Normalised address.
+ * @returns {boolean} True if the card can safely get a name.
+ */
+export function isUnnamedAutoCard(vCard, email) {
+  if (typeof vCard !== "string") return false;
+  const lines = vCardLines(vCard);
+  const note = lines.some((l) => /^NOTE(?:;[^:]*)?:/i.test(l) &&
+    l.includes(AUTO_NOTE));
+  const fn = lines.find((l) => /^FN(?:;[^:]*)?:/i.test(l));
+  const fnValue = fn ? normalizeEmail(fn.slice(fn.indexOf(":") + 1)) : "";
+  return note && (!fnValue || fnValue === email);
+}
+
+/**
+ * Give a card a display name, keeping every other property (UID...).
+ *
+ * @param {string} vCard vCard text.
+ * @param {string} name New display name.
+ * @returns {string} Updated vCard text.
+ */
+export function renameVCard(vCard, name) {
+  const { given, family } = splitName(name);
+  const out = [];
+  for (const line of vCardLines(vCard)) {
+    if (/^N(?:;[^:]*)?:/i.test(line)) continue;
+    if (/^FN(?:;[^:]*)?:/i.test(line)) continue;
+    out.push(line);
+    if (/^VERSION:/i.test(line)) {
+      out.push(`FN:${escapeText(name)}`);
+      out.push(`N:${escapeText(family)};${escapeText(given)};;;`);
+    }
+  }
+  return out.join("\r\n") + "\r\n";
 }

@@ -8,10 +8,9 @@ Auto Address Book is a Thunderbird extension that adds everyone you
 exchange e-mail with to your address book, without you lifting a finger.
 
 On first run it reads your existing mail once. After that it adds the
-sender of every new message as it arrives, and the recipients of every
-message you send. An hourly pass catches anything the live events missed.
-An address that is already in any of your address books is never added
-again.
+sender of every message you receive, a few seconds after it arrives, and
+the recipients of every message you send. An hourly pass catches anything
+the live events missed. Each mail account gets its own address book.
 
 ## Requirements
 
@@ -25,14 +24,21 @@ again.
 accounts are skipped, and so are Junk, Drafts, Templates and Outbox
 folders (and Trash unless you turn it on).
 
-**Output:** one contact per new address, written by default to an address
-book called "Auto Address Book" that the extension creates for you. You
-can pick another writable address book in the settings. Each contact has:
+**Output:** one contact per new address, in the address book of the
+account the message belongs to. By default each account gets a book of
+its own, "Auto Address Book – *account name*", created the first time
+there is someone to add. In the settings you can point an account to any
+writable book (several accounts may share one), or switch an account off.
+Each contact has:
 
 - `FN` and `N`: the display name from the message header, split into
   first and last name ("Doe, John" and "John Doe" both work);
 - `EMAIL`: the address, lower-cased;
-- `NOTE`: "Added by Auto Address Book", so you can find these contacts later.
+- `NOTE`: "Added by Auto Address Book", so you can find these contacts
+  later.
+
+If someone was first added without a name (a bare address in the
+header), the name is filled in the next time a message shows it.
 
 The toolbar button shows how many contacts were added, the progress of a
 running scan and the most recently added people.
@@ -51,12 +57,13 @@ running scan and the most recently added people.
 | Setting | Default | Effect |
 | --- | --- | --- |
 | Add contacts automatically | on | Live and hourly adding |
-| Address book | own book | Where new contacts go |
+| Address book, per account | own book | Where new contacts go, or off |
 | People who write to you | on | Sender of received mail |
 | People you write to | on | To, Cc and Bcc of mail you send |
 | Everyone else on mail you receive | off | To and Cc of received mail |
 | Skip robots | on | Ignores no-reply, bounce, mailer-daemon… |
 | Also read the Trash folder | off | Includes Trash in scans |
+| Remember deleted contacts | on | A contact you delete stays deleted |
 | Never add | empty | Addresses or domains to ignore |
 
 Maintenance buttons: *Scan now*, *Re-read all mail* (ignores previous
@@ -64,7 +71,10 @@ scans) and *Remove duplicate contacts*. Right-click a folder and choose
 *Add every address in this folder to the address book* to scan just that
 folder.
 
-To undo everything, delete the "Auto Address Book" address book.
+When you delete a contact the extension added, its address goes to the
+*Never add* list, so it does not come back with the next message. To undo
+everything for an account, delete its "Auto Address Book – …" book (that
+does not fill the *Never add* list).
 
 ## Detailed Explanation
 
@@ -73,6 +83,7 @@ To undo everything, delete the "Auto Address Book" address book.
 | Event | API | What is read |
 | --- | --- | --- |
 | New mail in any folder | `messages.onNewMailReceived` | the new messages |
+| You delete a contact | `addressBooks.contacts.onDeleted` | its address |
 | You send a message | `compose.onAfterSend` | the saved sent copy |
 | Every hour, and 1 min after start | `alarms` | all folders |
 | Folder pane menu | `menus` | the chosen folder, in full |
@@ -84,6 +95,20 @@ identities is outgoing, and its To, Cc and Bcc are collected. This means
 sent mail filed in archives counts too. Any other message is incoming,
 and its sender is collected. Junk-flagged messages are ignored.
 
+### Received mail and spam
+
+New mail is read 15 seconds after it arrives, then each message is read
+again: if the junk filter flagged it, or a filter moved it to Junk or
+Trash, its sender is left out.
+
+### One address book per account
+
+A message belongs to the account of its folder. A sent copy whose folder
+is unknown belongs to the account owning the sender identity. Contacts
+are de-duplicated per destination book: the same person can be in the
+book of two accounts. Addresses in books the extension does not write to
+(your Personal Address Book, CardDAV books...) are never added again.
+
 ### Incremental scans
 
 The extension stores, per folder, the time of the last complete scan.
@@ -94,9 +119,10 @@ pass cheap. *Re-read all mail* clears this state.
 ### No duplicates
 
 Before each job the extension reads the e-mail addresses of every local
-address book (all `EMAIL` lines of every card, folded or grouped). It
-adds an address only if it is not already there. Jobs run one after
-another in a queue, so two scans can never add the same person twice.
+address book (all `EMAIL` lines of every card, folded or grouped). Jobs
+run one after another in a queue, so two scans can never add the same
+person twice. If Thunderbird unloads the background page mid-scan, the
+folders already done are remembered and the next pass resumes.
 
 ### Code layout
 

@@ -53,8 +53,16 @@ export function createFakeApi({ accounts, folders, books = [] }) {
     messages: {
       async query({ folderId, fromDate }) {
         queries.push({ folderId, fromDate });
-        const all = folders[folderId].messages;
+        const f = folders[folderId];
+        const all = f.messages.map((m) => ({ ...m, folder: f.folder }));
         return page(fromDate ? all.filter((m) => m.date >= fromDate) : all);
+      },
+      async get(id) {
+        for (const f of Object.values(folders)) {
+          const m = f.messages.find((x) => x.id === id);
+          if (m) return { ...m, folder: f.folder };
+        }
+        throw new Error(`no message ${id}`);
       },
       async continueList(id) {
         const rest = lists.get(id);
@@ -63,7 +71,7 @@ export function createFakeApi({ accounts, folders, books = [] }) {
       },
     },
     addressBooks: {
-      list: async () => bookList,
+      list: async () => [...bookList],
       async create({ name }) {
         const id = `book${nextId++}`;
         bookList.push({ id, name, readOnly: false, remote: false });
@@ -76,6 +84,12 @@ export function createFakeApi({ accounts, folders, books = [] }) {
           const id = `c${nextId++}`;
           contacts.get(bookId).push({ id, vCard });
           return id;
+        },
+        async update(id, vCard) {
+          for (const list of contacts.values()) {
+            const c = list.find((x) => x.id === id);
+            if (c) c.vCard = vCard;
+          }
         },
         async delete(id) {
           for (const list of contacts.values()) {

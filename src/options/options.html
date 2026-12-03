@@ -11,8 +11,9 @@
       <h1><img src="../icons/icon.svg" alt="">Auto Address Book</h1>
       <p class="muted">
         Everyone you exchange e-mail with is added to your address book:
-        your existing mail once, then new and sent mail as it happens.
-        Addresses already in any of your address books are never added twice.
+        people who write to you and people you write to. Your existing mail
+        is read once, then new and sent mail as it arrives. Addresses that
+        are already in one of your own address books are not added again.
       </p>
 
       <form id="form">
@@ -21,14 +22,13 @@
           <span>Add contacts automatically</span>
         </label>
 
-        <h2>Address book</h2>
-        <select name="targetBookId" id="targetBookId">
-          <option value="">“Auto Address Book” (created for you)</option>
-        </select>
+        <h2>Address books</h2>
         <p class="muted hint">
-          A separate book keeps added contacts apart: delete it to undo
+          Each account gets its own address book by default, named
+          “Auto Address Book – <em>account</em>”. Delete it to undo
           everything. Thunderbird suggests addresses from every book.
         </p>
+        <div id="accounts" class="accounts"></div>
 
         <h2>Who to add</h2>
         <label><input type="checkbox" name="incomingSenders">
@@ -43,6 +43,9 @@
           Skip robots: no-reply, bounce, mailer-daemon…</label>
         <label><input type="checkbox" name="includeTrash">
           Also read the Trash folder</label>
+        <label><input type="checkbox" name="rememberDeleted">
+          When I delete an added contact, add it to the list below so it
+          is never added again</label>
         <p class="muted hint">Junk mail and Junk, Drafts and Templates
           folders are always skipped.</p>
         <label for="exclusions">Never add these addresses or domains

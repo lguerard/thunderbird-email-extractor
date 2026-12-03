@@ -9,3 +9,5 @@ select, textarea {
 .switch { font-weight: 600; margin-top: 16px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 #saved { min-height: 1.45em; }
+.accounts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 12px; align-items: center; margin-top: 10px; }
+.accounts span { font-weight: 500; }

@@ -8,8 +8,11 @@ export const SETTINGS_KEY = "settings";
 export const DEFAULT_SETTINGS = Object.freeze({
   /** Master switch: add contacts automatically (new mail, sent, hourly). */
   autoAdd: true,
-  /** Address book to write to; "" = the extension's own book. */
-  targetBookId: "",
+  /**
+   * Address book per account id: "" (or missing) = a book of its own,
+   * created on first use; a book id = that book; "off" = do not collect.
+   */
+  accountBooks: {},
   /** Add the sender of mail you receive. */
   incomingSenders: true,
   /** Add the people you write to (To, Cc, Bcc of mail you send). */
@@ -22,6 +25,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   includeTrash: false,
   /** Addresses or domains never to add, one per line. */
   exclusions: "",
+  /** When you delete a contact the extension added, never re-add it. */
+  rememberDeleted: true,
 });
 
 /**

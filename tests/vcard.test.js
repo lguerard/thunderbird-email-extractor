@@ -29,3 +29,19 @@ test("reads every address, folded and grouped lines", () => {
     "c@x.com"]);
   assert.deepEqual(extractVCardEmails(undefined), []);
 });
+
+test("renames only unnamed cards made by the extension", async () => {
+  const { isUnnamedAutoCard, renameVCard } = await import(
+    "../src/lib/vcard.js");
+  const card = buildVCard("", "j@x.com").replace("VERSION:4.0",
+    "VERSION:4.0\r\nUID:abc");
+  assert.equal(isUnnamedAutoCard(card, "j@x.com"), true);
+  assert.equal(isUnnamedAutoCard(buildVCard("J", "j@x.com"), "j@x.com"),
+    false);
+  assert.equal(isUnnamedAutoCard("BEGIN:VCARD\r\nFN:j@x.com\r\nEND:VCARD",
+    "j@x.com"), false, "not ours");
+  const renamed = renameVCard(card, "Jo Ann");
+  assert.match(renamed, /FN:Jo Ann\r\nN:Ann;Jo;;;\r\n/);
+  assert.match(renamed, /UID:abc/);
+  assert.deepEqual(extractVCardEmails(renamed), ["j@x.com"]);
+});

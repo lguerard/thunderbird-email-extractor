@@ -19,12 +19,17 @@ function renderStatus(status) {
     const where = status.folder ? ` in ${status.folder}` : "";
     el.textContent = `Scanning${where}… ${status.messages || 0} ` +
       `messages read, ${status.added || 0} contacts added.`;
+  } else if (status.interrupted) {
+    el.textContent = "The last scan was interrupted. It resumes at the " +
+      "next hourly pass, or click Scan now.";
   } else if (status.error) {
     el.className = "err";
     el.textContent = `Last scan failed: ${status.error}`;
   } else if (status.finished) {
     el.className = "ok";
-    el.textContent = `Done: ${status.added} new contacts from ` +
+    const renamed = status.renamed ? `, ${status.renamed} names filled in` :
+      "";
+    el.textContent = `Done: ${status.added} new contacts${renamed} from ` +
       `${status.messages} messages.`;
   }
 }
@@ -48,9 +53,10 @@ function renderStats(stats) {
     const li = document.createElement("li");
     li.textContent = c.name || c.email;
     li.title = c.email;
-    if (c.name) {
+    const detail = [c.name ? c.email : "", c.account].filter(Boolean);
+    if (detail.length) {
       const small = document.createElement("small");
-      small.textContent = c.email;
+      small.textContent = detail.join(" · ");
       li.append(small);
     }
     list.append(li);

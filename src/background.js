@@ -15,6 +15,10 @@ const MENU_ID = "scan-folder";
 
 const engine = createEngine(messenger);
 
+// A scan that was running when the page was unloaded did not finish; the
+// next scan resumes it (folders already done are remembered).
+engine.clearStaleStatus();
+
 /**
  * Make sure the hourly alarm exists and queue a scan shortly after start,
  * once accounts have finished loading.
@@ -61,14 +65,18 @@ messenger.alarms.onAlarm.addListener((alarm) => {
 
 // New mail in any folder, not only the inbox (monitorAllFolders = true).
 messenger.messages.onNewMailReceived.addListener((folder, messageList) => {
-  if ((folder.specialUse || []).includes("junk")) return;
-  background(engine.handleMessages(messageList));
+  background(engine.handleNewMail(folder, messageList));
 }, true);
 
 // Mail you send: add its recipients right away.
 messenger.compose.onAfterSend.addListener((tab, sendInfo) => {
   if (sendInfo.error || !sendInfo.messages?.length) return;
   background(engine.handleMessages(sendInfo.messages));
+});
+
+// A contact you delete by hand stays deleted.
+messenger.addressBooks.contacts.onDeleted.addListener((parentId, id) => {
+  background(engine.handleContactDeleted(parentId, id));
 });
 
 messenger.menus.onClicked.addListener((info) => {
@@ -86,8 +94,8 @@ messenger.runtime.onMessage.addListener((message) => {
       return Promise.resolve({ started: true });
     case "removeDuplicates":
       return engine.removeDuplicates();
-    case "listBooks":
-      return engine.writableBooks();
+    case "describeSetup":
+      return engine.describeSetup();
     case "getSettings":
       return loadSettings(messenger.storage.local);
     case "saveSettings":
