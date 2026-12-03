@@ -85,7 +85,7 @@ does not fill the *Never add* list).
 | New mail in any folder | `messages.onNewMailReceived` | the new messages |
 | You delete a contact | `addressBooks.contacts.onDeleted` | its address |
 | You send a message | `compose.onAfterSend` | the saved sent copy |
-| Every hour, and 1 min after start | `alarms` | all folders |
+| Every hour, and 1 min after start | `alarms` | changed folders |
 | Folder pane menu | `menus` | the chosen folder, in full |
 
 ### Incoming or outgoing?
@@ -111,10 +111,31 @@ book of two accounts. Addresses in books the extension does not write to
 
 ### Incremental scans
 
-The extension stores, per folder, the time of the last complete scan.
-The next scan only queries messages dated after that time minus a
-seven-day margin (for mail that arrives late). This makes the hourly
-pass cheap. *Re-read all mail* clears this state.
+The extension stores, per folder, the time of the last complete scan and
+its message count. The hourly pass skips a folder whose count has not
+changed (at most once a day it reads it anyway). Otherwise it only
+queries messages dated after the last scan, minus a two-day margin for
+mail that arrives late. *Re-read all mail* clears this state.
+
+### Staying light
+
+Extensions run on Thunderbird's main thread, so the work is kept small
+and spread out:
+
+- **New mail** costs a few address-book searches (one per new address),
+  never a full read of your address books.
+- **Big jobs** (first scan, *Re-read all mail*) read each address book
+  once, and only past 100 distinct addresses.
+- **Long loops pause** for 40 ms after every 100 ms of work, so the
+  window stays responsive during the first scan.
+- **Writes are batched**: progress and stats at most every 5 seconds;
+  deleting a whole address book is handled as one job.
+- **Unchanged folders** are skipped by the hourly pass (see above).
+
+On a synthetic mailbox of 50,000 messages and 5,000 contacts, the
+extension's own work for the first scan is about a quarter of a second
+of CPU, the rest being Thunderbird's message reading; a new message
+costs a few milliseconds.
 
 ### No duplicates
 

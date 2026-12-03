@@ -5,10 +5,13 @@
 /**
  * Build a fake `messenger` object.
  *
- * @param {object} options Accounts, folders (id -> messages) and books.
+ * @param {object} options Accounts, folders (id -> messages), books and
+ *     page size of message lists.
  * @returns {object} Fake API plus the underlying data.
  */
-export function createFakeApi({ accounts, folders, books = [] }) {
+export function createFakeApi({
+  accounts, folders, books = [], pageSize = 2,
+}) {
   const store = {};
   const contacts = new Map(); // bookId -> [{id, vCard}]
   for (const b of books) contacts.set(b.id, b.contacts || []);
@@ -16,11 +19,12 @@ export function createFakeApi({ accounts, folders, books = [] }) {
   const lists = new Map();
   let nextId = 1;
   const queries = [];
+  const calls = { list: 0, query: 0 };
 
   const page = (messages) => {
     const pages = [];
-    for (let i = 0; i < messages.length; i += 2) {
-      pages.push(messages.slice(i, i + 2));
+    for (let i = 0; i < messages.length; i += pageSize) {
+      pages.push(messages.slice(i, i + pageSize));
     }
     if (!pages.length) return { id: null, messages: [] };
     const listId = `list${nextId++}`;
@@ -46,11 +50,16 @@ export function createFakeApi({ accounts, folders, books = [] }) {
     },
     accounts: { list: async () => accounts },
     folders: {
+      getFolderInfo: async (id) =>
+        ({ totalMessageCount: folders[id].messages.length }),
       query: async ({ accountId }) =>
         Object.values(folders).filter((f) => f.folder.accountId === accountId)
           .map((f) => f.folder),
     },
     messages: {
+      async list(folderId) {
+        return api.messages.query({ folderId });
+      },
       async query({ folderId, fromDate }) {
         queries.push({ folderId, fromDate });
         const f = folders[folderId];
@@ -79,7 +88,29 @@ export function createFakeApi({ accounts, folders, books = [] }) {
         return id;
       },
       contacts: {
-        list: async (bookId) => contacts.get(bookId) || [],
+        list: async (bookId) => {
+          calls.list++;
+          return contacts.get(bookId) || [];
+        },
+        async get(id) {
+          for (const [parentId, list] of contacts) {
+            const c = list.find((x) => x.id === id);
+            if (c) return { ...c, parentId };
+          }
+          return null;
+        },
+        async query({ searchString }) {
+          calls.query++;
+          const out = [];
+          for (const [parentId, list] of contacts) {
+            for (const c of list) {
+              if (c.vCard.toLowerCase().includes(searchString)) {
+                out.push({ ...c, parentId });
+              }
+            }
+          }
+          return out;
+        },
         async create(bookId, vCard) {
           const id = `c${nextId++}`;
           contacts.get(bookId).push({ id, vCard });
@@ -100,5 +131,5 @@ export function createFakeApi({ accounts, folders, books = [] }) {
       },
     },
   };
-  return { api, store, contacts, bookList, queries };
+  return { api, store, contacts, bookList, queries, calls };
 }

@@ -87,6 +87,53 @@ const emailsIn = (fake, bookId) => (fake.contacts.get(bookId) || [])
 const engineFor = (fake, opts = {}) =>
   createEngine(fake.api, { log: quiet, sleep: noSleep, ...opts });
 
+test("long jobs pause regularly to keep Thunderbird responsive",
+  async () => {
+    const fake = setup();
+    let t = 0;
+    const pauses = [];
+    const engine = createEngine(fake.api, {
+      log: quiet,
+      clock: () => (t += 30), // every check costs 30 ms of "work"
+      sleep: async (ms) => {
+        pauses.push(ms);
+      },
+    });
+    await engine.scanAll();
+    assert.ok(pauses.length >= 3, `paused ${pauses.length} times`);
+  });
+
+test("new mail searches only the addresses it needs", async () => {
+  const fake = setup();
+  const engine = engineFor(fake);
+  await engine.handleMessages([msg("Old <old@x.com>", 1, {
+    folder: folder("work", "inbox", ["inbox"]),
+  }), msg("Eve <eve@x.com>", 1, {
+    folder: folder("work", "inbox", ["inbox"]),
+  })]);
+  assert.equal(fake.calls.list, 0, "no address book loaded in full");
+  assert.equal(fake.calls.query, 2);
+  const work = bookNamed(fake, ownBookName({ name: "Work" }));
+  assert.deepEqual(emailsIn(fake, work.id), ["eve@x.com"]);
+});
+
+test("unchanged folders are skipped by the hourly pass", async () => {
+  const fake = setup();
+  let clock = 10 * DAY;
+  const engine = engineFor(fake, { now: () => clock });
+  await engine.scanAll();
+  fake.queries.length = 0;
+  clock += 60 * 60 * 1000;
+  await engine.scanAll();
+  assert.equal(fake.queries.length, 0, "nothing changed: nothing read");
+
+  const real = fake.api.folders.getFolderInfo;
+  fake.api.folders.getFolderInfo = async (id) =>
+    id === "sent" ? { totalMessageCount: 99 } : real(id);
+  await engine.scanAll();
+  assert.deepEqual(fake.queries.map((q) => q.folderId), ["sent"]);
+});
+
 test("each account gets its own book with its own correspondents",
   async () => {
     const fake = setup();
@@ -129,7 +176,7 @@ test("later scans are incremental and add nothing twice", async () => {
   clock = 30 * DAY;
   assert.equal((await engine.scanAll()).added, 0);
   for (const q of fake.queries) {
-    assert.equal(q.fromDate.getTime(), 3 * DAY, "10 days minus margin");
+    assert.equal(q.fromDate.getTime(), 8 * DAY, "10 days minus margin");
   }
   const full = await engine.scanAll({ full: true });
   assert.equal(full.added, 0);
@@ -228,4 +275,38 @@ test("removes duplicates without excluding them", async () => {
   assert.deepEqual(await engine.removeDuplicates(), { removed: 2 });
   assert.deepEqual(fake.contacts.get("pab").map((c) => c.id), ["d2"]);
   assert.equal(await engine.handleContactDeleted("pab", "d1"), false);
+});
+
+test("big jobs load the address books once, same result", async () => {
+  const fake = setup();
+  delete fake.api.addressBooks.contacts.query; // force the full index
+  await engineFor(fake).scanAll();
+  const work = bookNamed(fake, ownBookName({ name: "Work" }));
+  const home = bookNamed(fake, ownBookName({ name: "Home" }));
+  assert.deepEqual(emailsIn(fake, work.id),
+    ["ann@x.com", "bob@x.com", "carl@x.com"]);
+  assert.deepEqual(emailsIn(fake, home.id), ["ann@x.com", "dora@y.com"]);
+  assert.equal(fake.calls.list, 2, "each book listed once");
+});
+
+test("many deletions at once are handled in one batch", async () => {
+  const fake = setup();
+  const engine = engineFor(fake);
+  await engine.scanAll();
+  const work = bookNamed(fake, ownBookName({ name: "Work" }));
+  const ids = fake.contacts.get(work.id).map((c) => c.id);
+  let writes = 0;
+  const set = fake.api.storage.local.set;
+  fake.api.storage.local.set = (v) => {
+    writes++;
+    return set(v);
+  };
+  const results = await Promise.all(
+    ids.map((id) => engine.handleContactDeleted(work.id, id)));
+  assert.deepEqual(results, [true, true, true]);
+  assert.equal(writes, 2, "one write for the ids, one for the settings");
+  assert.deepEqual(
+    fake.store.settings.exclusions.split("\n").sort(),
+    ["ann@x.com", "bob@x.com", "carl@x.com"],
+  );
 });

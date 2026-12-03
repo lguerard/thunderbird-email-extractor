@@ -24,14 +24,26 @@ export const OWN_BOOKS_KEY = "ownBooks";
 export const CREATED_KEY = "createdContacts";
 
 /** Re-read this far back on incremental scans, for late-arriving mail. */
-export const RESCAN_MARGIN_MS = 7 * 24 * 60 * 60 * 1000;
+export const RESCAN_MARGIN_MS = 2 * 24 * 60 * 60 * 1000;
+/** Re-read a folder at least this often even if it looks unchanged. */
+export const FORCE_RESCAN_MS = 24 * 60 * 60 * 1000;
+/**
+ * Past this many address look-ups in one job, load all address books at
+ * once instead of searching them one address at a time.
+ */
+export const LOOKUP_LIMIT = 100;
+/** Work at most this long before giving Thunderbird's UI a break... */
+export const SLICE_MS = 100;
+/** ...of this long. */
+export const PAUSE_MS = 40;
+/** Save progress and stats at most this often during a scan. */
+export const FLUSH_EVERY_MS = 5000;
 /** Wait this long before reading new mail, so junk filters run first. */
 export const NEW_MAIL_DELAY_MS = 15 * 1000;
 /** Wait this long after a contact is deleted before deciding why. */
 export const DELETE_SETTLE_MS = 3 * 1000;
 
 const RECENT_LIMIT = 25;
-const PROGRESS_EVERY = 250;
 const SKIPPED_ACCOUNT_TYPES = new Set(["rss", "nntp", "im"]);
 const SKIPPED_FOLDER_USES = ["junk", "drafts", "templates", "outbox"];
 
@@ -68,11 +80,26 @@ function writable(books) {
 export function createEngine(api, {
   now = () => Date.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  clock = () => Date.now(),
   log = console,
 } = {}) {
   const storage = api.storage.local;
   let chain = Promise.resolve();
   let pendingScan = null;
+  let pendingDeletes = null;
+  let sliceStart = clock();
+
+  /**
+   * Extensions run on Thunderbird's main thread: after SLICE_MS of work,
+   * pause briefly so the UI stays responsive during long jobs.
+   *
+   * @returns {Promise<void>}
+   */
+  async function breathe() {
+    if (clock() - sliceStart < SLICE_MS) return;
+    await sleep(PAUSE_MS);
+    sliceStart = clock();
+  }
 
   /**
    * Run jobs one after the other so two jobs never write at once.
@@ -99,12 +126,8 @@ export function createEngine(api, {
   }
 
   /**
-   * Load everything a job needs: settings, identities and the addresses
-   * already in the address books.
-   *
-   * Addresses in books the extension writes to are tracked per book, so
-   * each account's book gets its own correspondents. Addresses in any
-   * other book (e.g. your Personal Address Book) are never added again.
+   * Load what a job needs: settings, identities and address books.
+   * Contacts are not loaded here: see lookup().
    *
    * @returns {Promise<object>} Job context.
    */
@@ -128,28 +151,6 @@ export function createEngine(api, {
       if (b.name.startsWith(BOOK_PREFIX)) targetIds.add(b.id);
     }
 
-    const shared = new Set();
-    const perBook = new Map();
-    for (const book of books) {
-      if (book.remote) continue;
-      let contacts = [];
-      try {
-        contacts = await api.addressBooks.contacts.list(book.id);
-      } catch (e) {
-        log.warn(`Cannot read address book ${book.name}:`, e);
-        continue;
-      }
-      const isTarget = targetIds.has(book.id);
-      const index = new Map();
-      for (const c of contacts) {
-        for (const email of extractVCardEmails(c.vCard)) {
-          if (isTarget) index.set(email, { id: c.id, vCard: c.vCard });
-          else shared.add(email);
-        }
-      }
-      if (isTarget) perBook.set(book.id, index);
-    }
-
     return {
       settings,
       accounts,
@@ -157,8 +158,11 @@ export function createEngine(api, {
       ownEmails,
       books,
       ownBooks,
-      shared,
-      perBook,
+      targetIds,
+      // Address -> {shared, books: Map(bookId -> {id, unnamed})}.
+      entries: new Map(),
+      fullIndex: false,
+      lookups: 0,
       targets: new Map(),
       exclusions: parseExclusions(settings.exclusions),
       added: [],
@@ -167,7 +171,100 @@ export function createEngine(api, {
       renamed: 0,
       errors: 0,
       messages: 0,
+      lastFlush: clock(),
     };
+  }
+
+  /**
+   * Record one contact in the job's address index.
+   *
+   * @param {object} ctx Job context.
+   * @param {object} contact ContactNode (id, parentId, vCard).
+   * @param {string} [onlyEmail] Only index this address.
+   */
+  function indexContact(ctx, contact, onlyEmail) {
+    const isTarget = ctx.targetIds.has(contact.parentId);
+    for (const email of extractVCardEmails(contact.vCard)) {
+      if (onlyEmail && email !== onlyEmail) continue;
+      let entry = ctx.entries.get(email);
+      if (!entry) {
+        entry = { shared: false, books: new Map() };
+        ctx.entries.set(email, entry);
+      }
+      if (isTarget) {
+        entry.books.set(contact.parentId, {
+          id: contact.id,
+          unnamed: isUnnamedAutoCard(contact.vCard, email),
+        });
+      } else {
+        entry.shared = true;
+      }
+    }
+  }
+
+  /**
+   * Load every local address book into the index, pausing regularly.
+   *
+   * @param {object} ctx Job context.
+   * @returns {Promise<void>}
+   */
+  async function loadFullIndex(ctx) {
+    ctx.entries = new Map();
+    for (const book of ctx.books) {
+      if (book.remote) continue;
+      let contacts = [];
+      try {
+        contacts = await api.addressBooks.contacts.list(book.id);
+      } catch (e) {
+        log.warn(`Cannot read address book ${book.name}:`, e);
+        continue;
+      }
+      for (let i = 0; i < contacts.length; i++) {
+        indexContact(ctx, { parentId: book.id, ...contacts[i] });
+        if (i % 200 === 199) await breathe();
+      }
+    }
+    ctx.fullIndex = true;
+  }
+
+  /**
+   * Where an address already is. A job with few addresses (new mail, a
+   * sent message) searches the address books for each one; a big job
+   * loads all address books once.
+   *
+   * @param {object} ctx Job context.
+   * @param {string} email Normalised address.
+   * @returns {Promise<object>} {shared, books: Map(bookId -> card)}.
+   */
+  async function lookup(ctx, email) {
+    const known = ctx.entries.get(email);
+    if (known) return known;
+    if (ctx.fullIndex) {
+      // Not in any book: remember the (empty) entry for this job.
+      const entry = { shared: false, books: new Map() };
+      ctx.entries.set(email, entry);
+      return entry;
+    }
+    if (!api.addressBooks.contacts.query || ++ctx.lookups > LOOKUP_LIMIT) {
+      await loadFullIndex(ctx);
+      return lookup(ctx, email);
+    }
+    let results;
+    try {
+      results = await api.addressBooks.contacts.query({
+        searchString: email,
+        includeLocal: true,
+        includeRemote: false,
+        includeReadOnly: true,
+      });
+    } catch (e) {
+      log.warn("Address search failed, loading all address books:", e);
+      await loadFullIndex(ctx);
+      return lookup(ctx, email);
+    }
+    ctx.entries.set(email, { shared: false, books: new Map() });
+    for (const contact of results || []) indexContact(ctx, contact, email);
+    return ctx.entries.get(email);
   }
 
   /**
@@ -205,7 +302,7 @@ export function createEngine(api, {
         await storage.set({ [OWN_BOOKS_KEY]: ctx.ownBooks });
       }
     }
-    if (id && !ctx.perBook.has(id)) ctx.perBook.set(id, new Map());
+    if (id) ctx.targetIds.add(id);
     ctx.targets.set(accountId, id);
     return id;
   }
@@ -243,21 +340,24 @@ export function createEngine(api, {
    * @returns {Promise<void>}
    */
   async function addPerson(ctx, bookId, { name, email }, accountId) {
-    if (ctx.shared.has(email)) return;
-    const index = ctx.perBook.get(bookId);
-    const existing = index.get(email);
+    const entry = await lookup(ctx, email);
+    if (entry.shared) return;
+    const existing = entry.books.get(bookId);
     if (existing) {
-      if (name && isUnnamedAutoCard(existing.vCard, email)) {
-        const vCard = renameVCard(existing.vCard, name);
-        await api.addressBooks.contacts.update(existing.id, vCard);
-        existing.vCard = vCard;
-        ctx.renamed++;
+      if (name && existing.unnamed) {
+        const card = await api.addressBooks.contacts.get(existing.id);
+        if (card && isUnnamedAutoCard(card.vCard, email)) {
+          await api.addressBooks.contacts.update(existing.id,
+            renameVCard(card.vCard, name));
+          ctx.renamed++;
+        }
+        existing.unnamed = false;
       }
       return;
     }
     const vCard = buildVCard(name, email);
     const id = await api.addressBooks.contacts.create(bookId, vCard);
-    index.set(email, { id, vCard });
+    entry.books.set(bookId, { id, unnamed: !name });
     if (id) ctx.created[id] = email;
     ctx.added.push({
       name,
@@ -276,6 +376,7 @@ export function createEngine(api, {
    * @returns {Promise<void>}
    */
   async function flushStats(ctx, finished = false) {
+    ctx.lastFlush = clock();
     if (!ctx.added.length && !finished) return;
     const stats = await read(STATS_KEY, { totalAdded: 0, recent: [] });
     stats.totalAdded = (stats.totalAdded || 0) + ctx.added.length;
@@ -301,6 +402,7 @@ export function createEngine(api, {
   async function processHeaders(ctx, headers, accountId) {
     for (const header of headers) {
       ctx.messages++;
+      await breathe();
       if (header.junk) continue;
       const people = collectFromMessage(header, ctx);
       if (!people.length) continue;
@@ -381,27 +483,53 @@ export function createEngine(api, {
   }
 
   /**
-   * Scan one folder. Without `full`, only messages dated after the last
-   * scan of that folder (minus a safety margin) are read.
+   * Message count of a folder, or null if Thunderbird cannot tell.
+   *
+   * @param {object} folder MailFolder.
+   * @returns {Promise<number | null>} Total message count.
+   */
+  async function messageCount(folder) {
+    try {
+      const info = await api.folders.getFolderInfo(folder.id);
+      return info?.totalMessageCount ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Scan one folder. Without `full`, a folder whose message count did not
+   * change since its last scan (less than a day ago) is skipped, and
+   * otherwise only messages dated after that scan (minus a margin) are
+   * read.
    *
    * @param {object} ctx Job context.
    * @param {object} folder MailFolder.
-   * @param {object} state Folder id -> time of last scan.
+   * @param {object} state Folder id -> {scanned, count}.
    * @param {boolean} full Read the whole folder.
    * @returns {Promise<void>}
    */
   async function scanFolder(ctx, folder, state, full) {
     const startedAt = now();
-    const query = { folderId: folder.id };
-    const last = full ? 0 : state[folder.id];
-    if (last) query.fromDate = new Date(last - RESCAN_MARGIN_MS);
-    let sinceReport = 0;
+    const count = await messageCount(folder);
+    const last = full ? null : state[folder.id];
+    if (last && count !== null && count === last.count &&
+      startedAt - last.scanned < FORCE_RESCAN_MS) {
+      return;
+    }
+    let page;
     try {
-      await eachPage(await api.messages.query(query), async (messages) => {
+      if (last) {
+        page = await api.messages.query({
+          folderId: folder.id,
+          fromDate: new Date(last.scanned - RESCAN_MARGIN_MS),
+        });
+      } else {
+        page = await api.messages.list(folder.id);
+      }
+      await eachPage(page, async (messages) => {
         await processHeaders(ctx, messages, folder.accountId);
-        sinceReport += messages.length;
-        if (sinceReport >= PROGRESS_EVERY) {
-          sinceReport = 0;
+        if (clock() - ctx.lastFlush >= FLUSH_EVERY_MS) {
           await flushStats(ctx);
           await setStatus({
             running: true,
@@ -416,8 +544,7 @@ export function createEngine(api, {
       ctx.errors++;
       return;
     }
-    state[folder.id] = startedAt;
-    await flushStats(ctx);
+    state[folder.id] = { scanned: startedAt, count };
     await storage.set({ [STATE_KEY]: state });
   }
 
@@ -443,12 +570,15 @@ export function createEngine(api, {
         }
       }
       for (const folder of targets) {
-        await setStatus({
-          running: true,
-          folder: folder.name,
-          messages: ctx.messages,
-          added: ctx.addedTotal + ctx.added.length,
-        });
+        if (clock() - ctx.lastFlush >= FLUSH_EVERY_MS) {
+          await flushStats(ctx);
+          await setStatus({
+            running: true,
+            folder: folder.name,
+            messages: ctx.messages,
+            added: ctx.addedTotal,
+          });
+        }
         await scanFolder(ctx, folder, state, full || !!folders);
       }
       await flushStats(ctx, true);
@@ -558,33 +688,63 @@ export function createEngine(api, {
   }
 
   /**
-   * React to a deleted contact: if the extension added it and you deleted
-   * it by hand, add its address to the exclusions so it stays deleted.
-   * Deleting a whole address book does not count.
+   * Handle a batch of deleted contacts: an address the extension added
+   * and that you deleted by hand goes to the exclusions, so it stays
+   * deleted. Deleting a whole address book does not count.
+   *
+   * @param {Map<string, string>} items Contact id -> address book id.
+   * @returns {Promise<Set<string>>} Ids whose address is now excluded.
+   */
+  async function processDeletes(items) {
+    const excludedIds = new Set();
+    const created = await read(CREATED_KEY, {});
+    const settings = await loadSettings(storage);
+    const books = new Set((await api.addressBooks.list(false))
+      .map((b) => b.id));
+    const rules = parseExclusions(settings.exclusions);
+    const newEmails = [];
+    let changed = false;
+    for (const [id, parentId] of items) {
+      const email = created[id];
+      if (!email) continue;
+      delete created[id];
+      changed = true;
+      if (!settings.rememberDeleted || !books.has(parentId)) continue;
+      excludedIds.add(id);
+      if (!rules.emails.has(email)) {
+        rules.emails.add(email);
+        newEmails.push(email);
+      }
+    }
+    if (changed) await storage.set({ [CREATED_KEY]: created });
+    if (newEmails.length) {
+      const exclusions = [settings.exclusions.trim(), ...newEmails]
+        .filter(Boolean).join("\n");
+      await saveSettings(storage, { exclusions });
+    }
+    return excludedIds;
+  }
+
+  /**
+   * React to a deleted contact. Deletions are gathered for a few seconds
+   * and handled together, so deleting a whole address book costs one
+   * job, not one per contact.
    *
    * @param {string} parentId Address book id.
    * @param {string} id Contact id.
    * @returns {Promise<boolean>} True if the address is now excluded.
    */
-  async function handleContactDeleted(parentId, id) {
-    await sleep(DELETE_SETTLE_MS);
-    return enqueue(async () => {
-      const created = await read(CREATED_KEY, {});
-      const email = created[id];
-      if (!email) return false;
-      delete created[id];
-      await storage.set({ [CREATED_KEY]: created });
-      const settings = await loadSettings(storage);
-      if (!settings.rememberDeleted) return false;
-      const books = await api.addressBooks.list(false);
-      if (!books.some((b) => b.id === parentId)) return false;
-      const rules = parseExclusions(settings.exclusions);
-      if (rules.emails.has(email)) return true;
-      const exclusions = [settings.exclusions.trim(), email]
-        .filter(Boolean).join("\n");
-      await saveSettings(storage, { exclusions });
-      return true;
-    });
+  function handleContactDeleted(parentId, id) {
+    if (!pendingDeletes) {
+      const batch = { items: new Map() };
+      batch.done = sleep(DELETE_SETTLE_MS).then(() => {
+        if (pendingDeletes === batch) pendingDeletes = null;
+        return enqueue(() => processDeletes(batch.items));
+      });
+      pendingDeletes = batch;
+    }
+    pendingDeletes.items.set(id, parentId);
+    return pendingDeletes.done.then((excluded) => excluded.has(id));
   }
 
   /**
@@ -613,12 +773,14 @@ export function createEngine(api, {
           if (list.length < 2) continue;
           list.sort((a, b) => (b.vCard || "").length -
             (a.vCard || "").length);
-          for (const extra of list.slice(1)) {
-            // Not a deletion by hand: do not exclude the address.
-            delete created[extra.id];
-            await storage.set({ [CREATED_KEY]: created });
+          const extras = list.slice(1);
+          // Not a deletion by hand: do not exclude these addresses.
+          for (const extra of extras) delete created[extra.id];
+          await storage.set({ [CREATED_KEY]: created });
+          for (const extra of extras) {
             await api.addressBooks.contacts.delete(extra.id);
             removed++;
+            await breathe();
           }
         }
       }
