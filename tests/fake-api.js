@@ -1,0 +1,90 @@
+/**
+ * In-memory stand-in for the parts of the Thunderbird API the engine uses.
+ */
+
+/**
+ * Build a fake `messenger` object.
+ *
+ * @param {object} options Accounts, folders (id -> messages) and books.
+ * @returns {object} Fake API plus the underlying data.
+ */
+export function createFakeApi({ accounts, folders, books = [] }) {
+  const store = {};
+  const contacts = new Map(); // bookId -> [{id, vCard}]
+  for (const b of books) contacts.set(b.id, b.contacts || []);
+  const bookList = books.map(({ contacts: _, ...b }) => b);
+  const lists = new Map();
+  let nextId = 1;
+  const queries = [];
+
+  const page = (messages) => {
+    const pages = [];
+    for (let i = 0; i < messages.length; i += 2) {
+      pages.push(messages.slice(i, i + 2));
+    }
+    if (!pages.length) return { id: null, messages: [] };
+    const listId = `list${nextId++}`;
+    lists.set(listId, pages.slice(1));
+    return { id: pages.length > 1 ? listId : null, messages: pages[0] };
+  };
+
+  const api = {
+    storage: {
+      local: {
+        async get(key) {
+          const keys = Array.isArray(key) ? key : [key];
+          const out = {};
+          for (const k of keys) {
+            if (k in store) out[k] = structuredClone(store[k]);
+          }
+          return out;
+        },
+        async set(values) {
+          Object.assign(store, structuredClone(values));
+        },
+      },
+    },
+    accounts: { list: async () => accounts },
+    folders: {
+      query: async ({ accountId }) =>
+        Object.values(folders).filter((f) => f.folder.accountId === accountId)
+          .map((f) => f.folder),
+    },
+    messages: {
+      async query({ folderId, fromDate }) {
+        queries.push({ folderId, fromDate });
+        const all = folders[folderId].messages;
+        return page(fromDate ? all.filter((m) => m.date >= fromDate) : all);
+      },
+      async continueList(id) {
+        const rest = lists.get(id);
+        const messages = rest.shift();
+        return { id: rest.length ? id : null, messages };
+      },
+    },
+    addressBooks: {
+      list: async () => bookList,
+      async create({ name }) {
+        const id = `book${nextId++}`;
+        bookList.push({ id, name, readOnly: false, remote: false });
+        contacts.set(id, []);
+        return id;
+      },
+      contacts: {
+        list: async (bookId) => contacts.get(bookId) || [],
+        async create(bookId, vCard) {
+          const id = `c${nextId++}`;
+          contacts.get(bookId).push({ id, vCard });
+          return id;
+        },
+        async delete(id) {
+          for (const list of contacts.values()) {
+            const i = list.findIndex((c) => c.id === id);
+            if (i >= 0) list.splice(i, 1);
+          }
+        },
+      },
+    },
+  };
+  return { api, store, contacts, bookList, queries };
+}
