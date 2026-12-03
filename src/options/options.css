@@ -1,0 +1,11 @@
+main { max-width: 560px; margin: 32px auto; padding: 0 20px; }
+form label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+form label[for] { display: block; margin-top: 12px; }
+select, textarea {
+  font: inherit; width: 100%; padding: 6px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+}
+.hint { font-size: 12px; margin: 4px 0 0; }
+.switch { font-weight: 600; margin-top: 16px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#saved { min-height: 1.45em; }

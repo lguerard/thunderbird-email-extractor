@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Auto Address Book",
+  "version": "2.5.4",
+  "description": "Automatically adds everyone you exchange e-mail with to your address book.",
+  "author": "Laurent Guerard",
+  "homepage_url": "https://github.com/lguerard/thunderbird-email-extractor",
+  "icons": {
+    "32": "icons/icon.svg",
+    "64": "icons/icon.svg"
+  },
+  "permissions": [
+    "accountsRead",
+    "addressBooks",
+    "alarms",
+    "compose",
+    "menus",
+    "messagesRead",
+    "storage"
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Auto Address Book",
+    "default_icon": "icons/icon.svg",
+    "default_popup": "popup/popup.html"
+  },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "auto-address-book@lguerard",
+      "strict_min_version": "128.0"
+    }
+  }
+}

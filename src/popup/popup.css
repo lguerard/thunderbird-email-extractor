@@ -1,0 +1,15 @@
+body { width: 320px; padding: 14px; }
+header { display: flex; justify-content: space-between; align-items: center; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--panel); }
+.badge.on { color: var(--ok); }
+.badge.off { color: var(--err); }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
+.stats div { background: var(--panel); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
+.stats strong { font-size: 18px; }
+.stats span { color: var(--muted); font-size: 11px; }
+#status { min-height: 1.45em; margin: 8px 0; }
+.actions { display: flex; gap: 8px; }
+.actions button { flex: 1; }
+ul { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
+li { padding: 5px 0; border-bottom: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li small { color: var(--muted); margin-left: 6px; }

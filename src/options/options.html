@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Auto Address Book settings</title>
+    <link rel="stylesheet" href="../ui/common.css">
+    <link rel="stylesheet" href="options.css">
+  </head>
+  <body>
+    <main>
+      <h1><img src="../icons/icon.svg" alt="">Auto Address Book</h1>
+      <p class="muted">
+        Everyone you exchange e-mail with is added to your address book:
+        your existing mail once, then new and sent mail as it happens.
+        Addresses already in any of your address books are never added twice.
+      </p>
+
+      <form id="form">
+        <label class="switch">
+          <input type="checkbox" name="autoAdd">
+          <span>Add contacts automatically</span>
+        </label>
+
+        <h2>Address book</h2>
+        <select name="targetBookId" id="targetBookId">
+          <option value="">“Auto Address Book” (created for you)</option>
+        </select>
+        <p class="muted hint">
+          A separate book keeps added contacts apart: delete it to undo
+          everything. Thunderbird suggests addresses from every book.
+        </p>
+
+        <h2>Who to add</h2>
+        <label><input type="checkbox" name="incomingSenders">
+          People who write to you</label>
+        <label><input type="checkbox" name="outgoingRecipients">
+          People you write to (To, Cc and Bcc)</label>
+        <label><input type="checkbox" name="incomingOtherRecipients">
+          Everyone else on mail you receive (To and Cc)</label>
+
+        <h2>Filters</h2>
+        <label><input type="checkbox" name="skipAutomated">
+          Skip robots: no-reply, bounce, mailer-daemon…</label>
+        <label><input type="checkbox" name="includeTrash">
+          Also read the Trash folder</label>
+        <p class="muted hint">Junk mail and Junk, Drafts and Templates
+          folders are always skipped.</p>
+        <label for="exclusions">Never add these addresses or domains
+          (one per line):</label>
+        <textarea name="exclusions" id="exclusions" rows="4"
+          placeholder="newsletter@example.com&#10;example.org"></textarea>
+      </form>
+      <p id="saved" class="ok" aria-live="polite"></p>
+
+      <h2>Maintenance</h2>
+      <div class="actions">
+        <button id="scan" class="primary">Scan now</button>
+        <button id="fullScan">Re-read all mail</button>
+        <button id="dedupe">Remove duplicate contacts</button>
+      </div>
+      <p id="result" class="muted" aria-live="polite"></p>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="../ui/common.css">
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <header>
+      <h1><img src="../icons/icon.svg" alt="">Auto Address Book</h1>
+      <span id="mode" class="badge"></span>
+    </header>
+
+    <div class="stats">
+      <div><strong id="total">0</strong><span>contacts added</span></div>
+      <div><strong id="lastScan">never</strong><span>last scan</span></div>
+    </div>
+
+    <p id="status" class="muted" aria-live="polite"></p>
+
+    <div class="actions">
+      <button id="scan" class="primary">Scan now</button>
+      <button id="options">Settings</button>
+    </div>
+
+    <h2>Recently added</h2>
+    <ul id="recent"></ul>
+    <p id="empty" class="muted">Nothing yet.</p>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
